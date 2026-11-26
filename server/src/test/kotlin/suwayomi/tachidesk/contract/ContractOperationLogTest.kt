@@ -86,6 +86,7 @@ class ContractOperationLogTest {
             val page = client.get("operations", "afterSeq" to client.headSeq(), "limit" to 10).obj
             assertTrue(page["minSeq"]!!.jsonPrimitive.long >= 1)
             assertFalse(page["resetRequired"]!!.jsonPrimitive.content.toBoolean())
+            assertEquals("true", page["deletionsLogged"]!!.jsonPrimitive.content)
             assertNotNull(page["serverTime"])
             assertNotNull(page["lastSeq"])
         }

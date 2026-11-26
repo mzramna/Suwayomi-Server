@@ -102,6 +102,8 @@ data class OperationsListDto(
      * confirm [lastSeq].
      */
     val resetRequired: Boolean = false,
+    /** True: the server logs DELETION on every `POST /deletions`, with or without `X-Karasu-Device`. */
+    val deletionsLogged: Boolean = true,
 )
 
 /** One change waiting to be logged by [KarasuOperations.recordAll]. */
@@ -116,7 +118,8 @@ data class PendingOperation(
  * The operation log (contract v2/v3). The app publishes its own operations ([append]); the server logs by itself
  * ([record]) the effective changes made through requests that do NOT identify a device (WebUI and others), as
  * `deviceId = "web"`. A request that carries `X-Karasu-Device` is not logged here: the app publishes the same
- * change with the real time of the user's action, and logging it again would stamp it with the sync time.
+ * change with the real time of the user's action, and logging it again would stamp it with the sync time. The
+ * exception is DELETION (`POST /deletions`), always logged, with the request's device or `web`.
  *
  * The log is the source of truth of what has to reach each device, and it only keeps what some device still has to
  * receive:

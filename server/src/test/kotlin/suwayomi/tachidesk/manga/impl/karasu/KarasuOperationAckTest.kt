@@ -225,6 +225,24 @@ class KarasuOperationAckTest : ApplicationTest() {
     }
 
     @Test
+    fun `a REMOVE tombstone is pruned once the only active device confirms it`() {
+        KarasuOperations.append(listOf(op("s", ts = 1)), "A")
+        val set = KarasuOperations.list(0, null, 10, "A").lastSeq
+        KarasuOperations.list(set, null, 10, "A", ack = set)
+        assertEquals(0L, count())
+        // the SET is gone, so the REMOVE has nothing to cancel out with and stays as a tombstone
+        KarasuOperations.append(listOf(op("r", ts = 2, action = "REMOVE", value = null)), "A")
+
+        // first round: received, not confirmed yet
+        val page = KarasuOperations.list(set, null, 10, "A")
+        assertEquals(listOf("r"), page.operations.map { it.id })
+        assertEquals(1L, count())
+        // second round: confirmed
+        KarasuOperations.list(page.lastSeq, null, 10, "A", ack = page.lastSeq)
+        assertEquals(0L, count())
+    }
+
+    @Test
     fun `two devices confirming empties the log`() {
         register("A")
         register("B")

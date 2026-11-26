@@ -436,7 +436,7 @@ class ContractRestTest {
     // ---- remote deletions ---------------------------------------------------------------------------------
 
     @Test
-    fun `remote deletions are queued by chapter, listed after a cursor and logged by the web only`() {
+    fun `remote deletions are queued by chapter, listed after a cursor and logged for web and app`() {
         val manga = mangaUrl(3)
         val m = web.get("manga/lookup", "sourceId" to ContractConfig.SOURCE_ID, "url" to manga).obj
         val chapterIds =
@@ -499,14 +499,16 @@ class ContractRestTest {
         val ops = web.operationsAfter(seq, "DELETION")
         assertEquals(
             setOf(
-                "DELETION SET deletion:0|$manga|$manga/c1 {\"deleteFromServer\":false}",
-                "DELETION SET deletion:0|$manga|$manga/c3 {\"deleteFromServer\":false}",
+                "DELETION SET deletion:0|$manga|$manga/c1 " +
+                    "{\"deleteFromServer\":false,\"sourceId\":\"0\",\"mangaUrl\":\"$manga\",\"chapterUrl\":\"$manga/c1\"}",
+                "DELETION SET deletion:0|$manga|$manga/c3 " +
+                    "{\"deleteFromServer\":false,\"sourceId\":\"0\",\"mangaUrl\":\"$manga\",\"chapterUrl\":\"$manga/c3\"}",
             ),
             ops.map { it.summary }.toSet(),
         )
         assertTrue(ops.all { it.deviceId == "web" })
 
-        // the app asks the same: queued, listed, but logged by the app, not by the server
+        // the app asks the same: queued, listed and logged with its device
         val seq2 = web.headSeq()
         val byApp =
             app.post(
@@ -517,7 +519,13 @@ class ContractRestTest {
                 },
             )
         assertEquals(1, byApp.obj["queued"]!!.jsonPrimitive.int)
-        assertTrue(web.operationsAfter(seq2).isEmpty())
+        val byDevice = web.operationsAfter(seq2).single()
+        assertEquals(
+            "DELETION SET deletion:0|$manga|$manga/c4 " +
+                "{\"deleteFromServer\":false,\"sourceId\":\"0\",\"mangaUrl\":\"$manga\",\"chapterUrl\":\"$manga/c4\"}",
+            byDevice.summary,
+        )
+        assertEquals(app.device, byDevice.deviceId)
         assertEquals(
             0,
             web

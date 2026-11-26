@@ -53,7 +53,8 @@ import kotlin.test.assertTrue
 /**
  * Every write point that feeds the Karasu operation log, through the real GraphQL schema and the REST
  * implementations: only EFFECTIVE changes are logged, with the contract's keys and values, and only for requests
- * that do not carry `X-Karasu-Device` (the app publishes its own log, with the real time of each action).
+ * that do not carry `X-Karasu-Device` (the app publishes its own log, with the real time of each action), except
+ * DELETION, logged for every request.
  */
 class KarasuOperationLogTest : GraphQLTest() {
     // these tests check WHAT the server records, change by change; compaction of the log has its own tests
@@ -516,8 +517,10 @@ class KarasuOperationLogTest : GraphQLTest() {
         runBlocking { KarasuSync.requestDeletions(1, DeletionRequestDto(ids, deleteFromServer = false)) }
         assertEquals(
             listOf(
-                "DELETION SET deletion:1|Del|1 {\"deleteFromServer\":false}",
-                "DELETION SET deletion:1|Del|2 {\"deleteFromServer\":false}",
+                "DELETION SET deletion:1|Del|1 " +
+                    "{\"deleteFromServer\":false,\"sourceId\":\"1\",\"mangaUrl\":\"Del\",\"chapterUrl\":\"1\"}",
+                "DELETION SET deletion:1|Del|2 " +
+                    "{\"deleteFromServer\":false,\"sourceId\":\"1\",\"mangaUrl\":\"Del\",\"chapterUrl\":\"2\"}",
             ),
             logKeys("DELETION"),
         )
@@ -526,11 +529,28 @@ class KarasuOperationLogTest : GraphQLTest() {
         assertEquals(2, log("DELETION").size)
         // another flag is a change
         runBlocking { KarasuSync.requestDeletions(1, DeletionRequestDto(ids.take(1), deleteFromServer = true)) }
-        assertEquals("""{"deleteFromServer":true}""", log("DELETION").last().value.toString())
+        assertEquals(
+            """{"deleteFromServer":true,"sourceId":"1","mangaUrl":"Del","chapterUrl":"1"}""",
+            log("DELETION").last().value.toString(),
+        )
+    }
+
+    @Test
+    fun `remote deletions asked by a device are logged with its id`() {
+        val manga = createLibraryManga("a|b")
+        createChapters(manga, 1, read = false)
         runBlocking {
-            KarasuRequestContext.withDevice("pixel") { KarasuSync.requestDeletions(1, DeletionRequestDto(ids, deleteFromServer = false)) }
+            KarasuRequestContext.withDevice("pixel") {
+                KarasuSync.requestDeletions(1, DeletionRequestDto(chapterIds(manga), deleteFromServer = false))
+            }
         }
-        assertEquals(3, log("DELETION").size)
+        val op = log("DELETION").single()
+        assertEquals("pixel", op.deviceId)
+        assertEquals("deletion:1|a|b|1", op.key)
+        assertEquals(
+            """{"deleteFromServer":false,"sourceId":"1","mangaUrl":"a|b","chapterUrl":"1"}""",
+            op.value.toString(),
+        )
     }
 
     @Test

@@ -169,9 +169,11 @@ continua valendo para tudo.
 
 * `POST /operations` `{"operations":[Operation]}` → `{"accepted":n,"duplicates":m}`; idempotente por `id`; valida `entity`/`action`
   (400 sem gravar nada); máximo de 10000 por requisição. Guarda `deviceId` e `ts` como o app mandou. Aceita `Content-Encoding: gzip`.
-* `GET /operations?afterSeq=0&entity=&limit=1000&ack=` → `{"operations":[...+seq],"lastSeq":n,"serverTime":ms,"minSeq":n,"resetRequired":bool}`
+* `GET /operations?afterSeq=0&entity=&limit=1000&ack=` → `{"operations":[...+seq],"lastSeq":n,"serverTime":ms,"minSeq":n,"resetRequired":bool,"deletionsLogged":true}`
   ordenado por `seq`; `limit` máx. 5000 (acima disso é reduzido); `lastSeq` = `seq` da última operação devolvida, ou o próprio
   `afterSeq` se não há nada novo (nunca menos que `minSeq - 1`). `ack`, `minSeq` e `resetRequired` estão descritos abaixo.
+  `deletionsLogged: true` = o servidor registra `DELETION` em todo `POST /deletions`, com ou sem `X-Karasu-Device`; campo ausente =
+  servidor antigo, que só registra sem o header.
 * Entidades e chaves (`sourceId` é a fonte da obra como string; `merged:` usa a obra primária):
 
   | `entity` | `key` | `value` (SET) | quem o servidor registra sozinho |
@@ -180,11 +182,14 @@ continua valendo para tudo.
   | `CATEGORY_LINK` | `link:<sourceId>\|<mangaUrl>\|<categoryId>` | nenhum | vincular (SET), desvincular (REMOVE) |
   | `PROGRESS` | `progress:<sourceId>\|<mangaUrl>\|<chapterUrl>` | `{"read":bool,"lastPageRead":n}` | mudança de lido/página |
   | `HISTORY` | `history:<sourceId>\|<mangaUrl>\|<chapterUrl>` | `{"lastReadAt":segundos}` | `PUT /history` (REMOVE para 0) |
-  | `DELETION` | `deletion:<sourceId>\|<mangaUrl>\|<chapterUrl>` | `{"deleteFromServer":bool}` | `POST /deletions` |
+  | `DELETION` | `deletion:<sourceId>\|<mangaUrl>\|<chapterUrl>` | `{"deleteFromServer":bool,"sourceId":"...","mangaUrl":"...","chapterUrl":"..."}` | `POST /deletions` (com ou sem o header) |
   | `MERGED` | `merged:<sourceId>\|<mangaUrl>` | `{"sources":[MergedSource]}` | `PUT /merged` |
   | `POLICY` | `policy` | `{"downloadPolicy":"..."}` | `PUT /policy` |
   | `BACKUP` | `backup:<id>` | `{"device":"...","sizeBytes":n}` | upload (SET) / exclusão (REMOVE) |
   | `EXTENSION_REPO` | `repo:<indexUrl>` | `{"indexUrl":"..."}` | adicionar (SET) / remover (REMOVE) repositório de extensões |
+
+  `DELETION`: as URLs podem conter `\|`, então a chave não pode ser separada de volta; leia `sourceId` (string), `mangaUrl` e
+  `chapterUrl` do `value`. Operações gravadas por versões anteriores do servidor só têm `deleteFromServer`.
 
   `EXTENSION_REPO`: `<indexUrl>` é a URL que o servidor guarda para o repositório (a que `extensionStores { indexUrl }` devolve; se
   o servidor a reescreve ao adicionar, p.ex. `.../index.min.json` -> `.../repo.json`, vale a reescrita). `REMOVE` não tem `value`.
@@ -197,11 +202,12 @@ continua valendo para tudo.
 * **Com** `X-Karasu-Device` (app Karasu, REST e GraphQL): o servidor **não** grava operação automática para as mudanças daquela
   requisição. O app publica o próprio log (`POST /operations`) com o `ts` real da ação do usuário; se o servidor gravasse também,
   o `ts` seria o da sincronização (horas depois) e quebraria a resolução por horário.
+  **Exceção:** `POST /deletions` sempre grava `DELETION SET`, com `deviceId` = valor do header (ou `web` sem ele) e `ts` = agora.
 * **Sem** o header (WebUI, scripts): o servidor grava sozinho, com `deviceId = "web"` e `ts` = agora, **só mudanças efetivas**
   (valor diferente do anterior; no-op não registra). Pontos instrumentados: criar/renomear/apagar categoria
   (`createCategory`/`updateCategory(s)`/`deleteCategory` e os equivalentes REST), vínculo obra↔categoria
   (`updateManga(s)Categories` e REST), `isRead`/`lastPageRead` de capítulo (`updateChapter(s)` e REST), e as rotas
-  `PUT /history`, `PUT /merged`, `PUT /manga/{id}/merged`, `PUT /policy`, `POST /deletions`, upload/exclusão de backup, e
+  `PUT /history`, `PUT /merged`, `PUT /manga/{id}/merged`, `PUT /policy`, `POST /deletions` (este também com o header), upload/exclusão de backup, e
   adicionar/remover repositório de extensões (`addExtensionStore`/`removeExtensionStore` e a sincronização da configuração
   `extensionStores` com o banco). Repositório: só entra no log o que mudou de fato (adicionar um que já existe ou remover um que
   não existe não registra) e as trocas de URL que o próprio servidor faz sozinho ao atualizar a lista (redirecionamento,

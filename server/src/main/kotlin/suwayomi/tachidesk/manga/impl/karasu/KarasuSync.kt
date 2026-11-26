@@ -142,7 +142,7 @@ object KarasuSync {
     ): QueuedDto {
         val now = System.currentTimeMillis()
         // decided before anything suspends: the request's device is only known on the handler thread
-        val logged = KarasuRecorder.enabled()
+        val deviceId = KarasuRequestContext.device() ?: KarasuRequestContext.WEB_DEVICE
         val rows =
             transaction {
                 (ChapterTable innerJoin MangaTable)
@@ -168,18 +168,24 @@ object KarasuSync {
                 this[KarasuDeletionTable.requestedAt] = now
             }
         }
-        if (logged) {
-            KarasuOperations.recordAll(
-                rows.map {
-                    PendingOperation(
-                        KarasuEntity.DELETION,
-                        KarasuOperations.chapterKey("deletion", it[0] as Long, it[1] as String, it[2] as String),
-                        KarasuAction.SET,
-                        buildJsonObject { put("deleteFromServer", request.deleteFromServer) },
-                    )
-                },
-            )
-        }
+        // logged even for a request with the device header: only the server knows which chapters were queued
+        KarasuOperations.recordAll(
+            rows.map {
+                PendingOperation(
+                    KarasuEntity.DELETION,
+                    KarasuOperations.chapterKey("deletion", it[0] as Long, it[1] as String, it[2] as String),
+                    KarasuAction.SET,
+                    buildJsonObject {
+                        put("deleteFromServer", request.deleteFromServer)
+                        // a URL may contain '|', so the key alone cannot be split back into the three fields
+                        put("sourceId", (it[0] as Long).toString())
+                        put("mangaUrl", it[1] as String)
+                        put("chapterUrl", it[2] as String)
+                    },
+                )
+            },
+            deviceId = deviceId,
+        )
         if (request.deleteFromServer) {
             Chapter.deleteDownloadedChapters(userId, request.chapterIds)
         }
