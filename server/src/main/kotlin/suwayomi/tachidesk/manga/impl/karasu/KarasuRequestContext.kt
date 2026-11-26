@@ -11,8 +11,9 @@ package suwayomi.tachidesk.manga.impl.karasu
  * Who is making the current request, as far as the operation log is concerned.
  *
  * The Karasu app sends `X-Karasu-Device` on every call (REST and GraphQL) and publishes its own log with the
- * real time of each action, so a request that carries the header is NOT logged by the server. A request without
- * it (WebUI, scripts) is logged by the server as `web`.
+ * real time of each action, so a request that carries the header is NOT logged by the server, except DELETION
+ * (`POST /deletions`), which is logged with that device. A request without it (WebUI, scripts) is logged by the
+ * server as `web`.
  *
  * The value lives in a [ThreadLocal] that is only ever set around synchronous code on the thread that runs it:
  * a Javalin `before` handler (cleared by `after`) for REST, and the `@RequireAuth` data fetcher wrapper for

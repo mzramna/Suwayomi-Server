@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.deleteAll
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -35,6 +36,7 @@ import suwayomi.tachidesk.manga.model.table.CategoryMetaTable
 import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.KarasuDeletionTable
+import suwayomi.tachidesk.manga.model.table.KarasuDeviceTable
 import suwayomi.tachidesk.manga.model.table.KarasuOperationTable
 import suwayomi.tachidesk.manga.model.table.KarasuSettingTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
@@ -84,6 +86,7 @@ class KarasuOperationLogTest : GraphQLTest() {
             MangaTable,
         )
         transaction { CategoryTable.deleteWhere { CategoryTable.isDefaultCategory eq false } }
+        transaction { KarasuDeviceTable.deleteAll() } // not an IdTable
         KarasuRequestContext.clear()
     }
 
@@ -524,9 +527,9 @@ class KarasuOperationLogTest : GraphQLTest() {
             ),
             logKeys("DELETION"),
         )
-        // the same request again is a no-op for the log
+        // the same request again is a new order, logged again
         runBlocking { KarasuSync.requestDeletions(1, DeletionRequestDto(ids, deleteFromServer = false)) }
-        assertEquals(2, log("DELETION").size)
+        assertEquals(4, log("DELETION").size)
         // another flag is a change
         runBlocking { KarasuSync.requestDeletions(1, DeletionRequestDto(ids.take(1), deleteFromServer = true)) }
         assertEquals(
@@ -551,6 +554,28 @@ class KarasuOperationLogTest : GraphQLTest() {
             """{"deleteFromServer":false,"sourceId":"1","mangaUrl":"a|b","chapterUrl":"1"}""",
             op.value.toString(),
         )
+    }
+
+    @Test
+    fun `a repeated deletion reaches again a device that already confirmed it`() {
+        KarasuOperations.compactOnWrite = true
+        val manga = createLibraryManga("Again")
+        createChapters(manga, 1, read = false)
+        val request = DeletionRequestDto(chapterIds(manga), deleteFromServer = false)
+
+        fun ask() = runBlocking { KarasuRequestContext.withDevice("A") { KarasuSync.requestDeletions(1, request) } }
+
+        KarasuOperations.list(deviceId = "A") // A never confirms, so the log retains the operation
+        KarasuOperations.list(deviceId = "B")
+        ask()
+        val first = KarasuOperations.list(deviceId = "B").operations.single()
+        assertTrue(KarasuOperations.list(first.seq, deviceId = "B", ack = first.seq).operations.isEmpty())
+
+        ask()
+        val second = KarasuOperations.list(first.seq, deviceId = "B").operations.single()
+        assertTrue(second.seq > first.seq && second.id != first.id)
+        assertEquals("A", second.deviceId)
+        assertEquals(listOf(second.id), log("DELETION").map { it.id }) // the older one was compacted away
     }
 
     @Test

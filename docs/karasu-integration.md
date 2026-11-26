@@ -203,6 +203,8 @@ continua valendo para tudo.
   requisição. O app publica o próprio log (`POST /operations`) com o `ts` real da ação do usuário; se o servidor gravasse também,
   o `ts` seria o da sincronização (horas depois) e quebraria a resolução por horário.
   **Exceção:** `POST /deletions` sempre grava `DELETION SET`, com `deviceId` = valor do header (ou `web` sem ele) e `ts` = agora.
+  Isso vale também para um pedido repetido: cada um gera uma operação nova (`id`/`seq` novos), que substitui a anterior do mesmo
+  alvo pela compactação.
 * **Sem** o header (WebUI, scripts): o servidor grava sozinho, com `deviceId = "web"` e `ts` = agora, **só mudanças efetivas**
   (valor diferente do anterior; no-op não registra). Pontos instrumentados: criar/renomear/apagar categoria
   (`createCategory`/`updateCategory(s)`/`deleteCategory` e os equivalentes REST), vínculo obra↔categoria

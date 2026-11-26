@@ -185,6 +185,8 @@ object KarasuSync {
                 )
             },
             deviceId = deviceId,
+            // a repeated request is a new order: devices that applied the previous one have to receive it again
+            skipIfSameAsLast = false,
         )
         if (request.deleteFromServer) {
             Chapter.deleteDownloadedChapters(userId, request.chapterIds)
