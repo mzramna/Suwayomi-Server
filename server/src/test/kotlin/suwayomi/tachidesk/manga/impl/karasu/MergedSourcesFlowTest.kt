@@ -39,6 +39,7 @@ import java.net.InetSocketAddress
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -330,6 +331,18 @@ class MergedSourcesFlowTest : ApplicationTest() {
                     .associate { it[ChapterTable.chapter_number] to it[ChapterTable.realUrl] }
             }
         assertEquals(mapOf(1f to "http://main.test/main/c1", 2f to "http://extra.test/extra/c2"), realUrls)
+    }
+
+    @Test
+    fun `the main source cannot be linked as a merged source and nothing is changed`() {
+        val mangaId = newManga("self", PRIMARY)
+        val linked = listOf(MergedSourceDto(EXTRA.toString(), "/e"))
+        MergedSources.replace(mangaId, linked)
+
+        assertFailsWith<IllegalArgumentException> {
+            MergedSources.replace(mangaId, listOf(MergedSourceDto(PRIMARY.toString(), "/other")) + linked)
+        }
+        assertEquals(linked, MergedSources.getGroup(mangaId)?.sources)
     }
 
     private companion object {

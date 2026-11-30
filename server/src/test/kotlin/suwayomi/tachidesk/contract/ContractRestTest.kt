@@ -370,6 +370,26 @@ class ContractRestTest {
     }
 
     @Test
+    fun `the primary source as a merged source is a 400 that changes nothing`() {
+        val manga = mangaUrl(20)
+        val put = web.put("merged", mergedBody(manga, Triple("7001", "/a", true)))
+        val mangaId = put.obj["mangaId"]!!.jsonPrimitive.int
+        val seq = web.headSeq()
+        val own = mergedBody(manga, Triple(ContractConfig.SOURCE_ID, "/other", true))
+
+        listOf("merged", "manga/$mangaId/merged").forEach { path ->
+            val refused = web.put(path, own)
+            assertEquals(400, refused.status, path)
+            assertTrue("error" in refused.obj)
+        }
+
+        val sources = web.get("manga/$mangaId/merged").obj["sources"]!!.jsonArray
+        assertEquals(listOf("7001"), sources.map { it.jsonObject["sourceId"]!!.jsonPrimitive.content })
+        assertTrue(web.operationsAfter(seq, "MERGED").isEmpty())
+        web.put("merged", mergedBody(manga))
+    }
+
+    @Test
     fun `merged sources set by the app are not logged by the server`() {
         val manga = mangaUrl(6)
         app.put("merged", mergedBody(manga))

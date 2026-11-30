@@ -138,7 +138,10 @@ object MergedSources {
         return ids.mapNotNull { getGroup(it) }
     }
 
-    /** Replaces every link of the manga. Priorities are normalized to the order of the list. */
+    /**
+     * Replaces every link of the manga. Priorities are normalized to the order of the list. Null when the manga does
+     * not exist; [IllegalArgumentException], with nothing written, when a source is the manga's own.
+     */
     fun replace(
         mangaId: Int,
         sources: List<MergedSourceDto>,
@@ -146,12 +149,15 @@ object MergedSources {
         val primary =
             transaction { MangaTable.selectAll().where { MangaTable.id eq mangaId }.firstOrNull() } ?: return null
         val primarySource = primary[MangaTable.sourceReference]
+        require(sources.none { it.sourceId.toLongOrNull() == primarySource }) {
+            "sourceId $primarySource is the primary manga's own source; a merged source must be a different source"
+        }
 
         val cleaned =
             sources
                 .mapNotNull { dto ->
                     val id = dto.sourceId.toLongOrNull() ?: return@mapNotNull null
-                    if (id == primarySource || dto.url.isBlank()) return@mapNotNull null
+                    if (dto.url.isBlank()) return@mapNotNull null
                     id to dto
                 }.distinctBy { it.first }
                 .sortedBy { it.second.priority }

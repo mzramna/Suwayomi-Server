@@ -54,7 +54,7 @@ class KarasuSyncTest : ApplicationTest() {
     }
 
     @Test
-    fun `merged sources are replaced, ordered by priority and never include the primary source`() {
+    fun `merged sources are replaced, ordered by priority and the primary source is refused`() {
         val mangaId = createLibraryManga("Merge") // source 1
         val group =
             MergedSources.replace(
@@ -62,7 +62,6 @@ class KarasuSyncTest : ApplicationTest() {
                 listOf(
                     MergedSourceDto("20", "/b", priority = 5),
                     MergedSourceDto("10", "/a", priority = 1, updatesEnabled = false),
-                    MergedSourceDto("1", "/primary-itself", priority = 0),
                     MergedSourceDto("20", "/dup", priority = 9),
                     MergedSourceDto("abc", "/bad-id"),
                     MergedSourceDto("30", " "),
@@ -74,6 +73,12 @@ class KarasuSyncTest : ApplicationTest() {
         assertEquals(listOf(false, true), group.sources.map { it.updatesEnabled })
         assertEquals("1", group.primary.sourceId)
         assertEquals("Merge", group.primary.url)
+
+        // the primary source refuses the whole list: nothing changes
+        assertFailsWith<IllegalArgumentException> {
+            MergedSources.replace(mangaId, listOf(MergedSourceDto("1", "/primary-itself"), MergedSourceDto("30", "/c")))
+        }
+        assertEquals(group.sources, MergedSources.getGroup(mangaId)?.sources)
 
         // replacing again drops what is not sent anymore
         val again = MergedSources.replace(mangaId, listOf(MergedSourceDto("20", "/b")))

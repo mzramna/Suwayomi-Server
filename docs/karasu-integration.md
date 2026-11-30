@@ -41,6 +41,7 @@ usa o volume local. Em NFSv3 o container não tem `rpc.statd`: use `NFS_OPTIONS=
   entregar as páginas (erro HTTP, Cloudflare...). A fonte que respondeu fica registrada em `MergedChapterRoute`
   e é usada para baixar as imagens daquele capítulo.
 * A obra extra precisa existir como `url` válida naquela fonte; o servidor não a cria no banco como mangá próprio.
+* A fonte da própria obra principal não pode ser fonte extra: o `PUT` inteiro é recusado com 400.
 
 ## Política de download e exclusão remota
 
@@ -92,8 +93,8 @@ sincronização quando `opsVersion >= 3`; com servidor antigo mantém os snapsho
 `MergedGroup = {"mangaId":2,"primary":{"sourceId":"1","url":"/m"},"sources":[MergedSource]}`
 `GET /merged` → `[MergedGroup]` (todas as obras que têm fontes extras)
 `GET /manga/{mangaId}/merged` → `MergedGroup` (sources vazio se não houver)
-`PUT /manga/{mangaId}/merged` body `{"sources":[MergedSource]}` → 200 `MergedGroup` (substitui tudo)
-`PUT /merged` body `{"primary":{"sourceId","url"},"sources":[MergedSource]}` → 200 `MergedGroup` | 404 se a obra primária não existe no servidor (usado pelo Karasu, que não conhece mangaId do servidor)
+`PUT /manga/{mangaId}/merged` body `{"sources":[MergedSource]}` → 200 `MergedGroup` (substitui tudo) | 400 se alguma fonte tiver o `sourceId` da obra principal
+`PUT /merged` body `{"primary":{"sourceId","url"},"sources":[MergedSource]}` → 200 `MergedGroup` | 404 se a obra primária não existe no servidor (usado pelo Karasu, que não conhece mangaId do servidor) | 400 se alguma fonte tiver o `sourceId` da obra principal
 Semântica no servidor: capítulos agregados e deduplicados por chapterNumber respeitando priority; se a fonte primária falhar ao buscar páginas/baixar, tenta as reservas.
 
 ## Política de download e exclusão remota

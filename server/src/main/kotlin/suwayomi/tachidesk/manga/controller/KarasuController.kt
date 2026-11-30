@@ -204,12 +204,24 @@ object KarasuController {
         ctx.respond(group)
     }
 
+    private fun Context.replaceMerged(
+        mangaId: Int,
+        sources: List<MergedSourceDto>,
+    ) {
+        val group =
+            try {
+                MergedSources.replace(mangaId, sources)
+            } catch (e: IllegalArgumentException) {
+                return fail(HttpStatus.BAD_REQUEST, e.message ?: "Invalid merged sources")
+            } ?: return fail(HttpStatus.NOT_FOUND, "Manga not found")
+        respond(group)
+    }
+
     fun mergedPut(ctx: Context) {
         ctx.user()
         val mangaId = ctx.intParam("mangaId") ?: return
         val body = ctx.readBody<MergedPutDto>() ?: return
-        val group = MergedSources.replace(mangaId, body.sources) ?: return ctx.fail(HttpStatus.NOT_FOUND, "Manga not found")
-        ctx.respond(group)
+        ctx.replaceMerged(mangaId, body.sources)
     }
 
     fun mergedPutByRef(ctx: Context) {
@@ -219,8 +231,7 @@ object KarasuController {
         val mangaId =
             MergedSources.findMangaId(sourceId, body.primary.url)
                 ?: return ctx.fail(HttpStatus.NOT_FOUND, "Primary manga is not known by the server")
-        val group = MergedSources.replace(mangaId, body.sources) ?: return ctx.fail(HttpStatus.NOT_FOUND, "Manga not found")
-        ctx.respond(group)
+        ctx.replaceMerged(mangaId, body.sources)
     }
 
     fun policyGet(ctx: Context) {
