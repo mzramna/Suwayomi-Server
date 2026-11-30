@@ -11,8 +11,6 @@ import io.javalin.http.Context
 import io.javalin.http.HandlerType
 import io.javalin.http.HttpStatus
 import jakarta.servlet.http.Part
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -20,38 +18,12 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import suwayomi.tachidesk.manga.impl.karasu.KarasuShelf
 import suwayomi.tachidesk.manga.impl.karasu.ShelfListDto
-import suwayomi.tachidesk.server.JavalinSetup.Attribute
-import suwayomi.tachidesk.server.JavalinSetup.getAttribute
-import suwayomi.tachidesk.server.user.requireUser
-
-@Serializable
-private data class ShelfErrorDto(
-    val error: String,
-)
 
 /**
  * Rotas REST da shelf do Yatagarasu (KOReader), em /api/v1/karasu/shelf. Ver docs/karasu-integration.md.
  * Mesma regra de acesso das demais rotas Karasu: um usuário autenticado e mais nada.
  */
 object KarasuShelfController {
-    private val json = Json { encodeDefaults = true }
-
-    private inline fun <reified T> Context.respond(
-        value: T,
-        status: HttpStatus = HttpStatus.OK,
-    ) {
-        status(status)
-        contentType("application/json")
-        result(json.encodeToString(value))
-    }
-
-    private fun Context.fail(
-        status: HttpStatus,
-        message: String,
-    ) = respond(ShelfErrorDto(message), status)
-
-    private fun Context.user(): Int = getAttribute(Attribute.TachideskUser).requireUser()
-
     private fun Context.chapterIdParam(): Long? =
         KarasuShelf.parseId(pathParam("chapterId")).also { if (it == null) fail(HttpStatus.BAD_REQUEST, "Invalid chapterId") }
 

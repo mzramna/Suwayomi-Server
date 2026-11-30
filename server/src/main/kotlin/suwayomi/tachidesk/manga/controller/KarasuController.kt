@@ -12,8 +12,6 @@ import io.javalin.http.HandlerType
 import io.javalin.http.HttpStatus
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -32,17 +30,9 @@ import suwayomi.tachidesk.manga.impl.karasu.MergedSources
 import suwayomi.tachidesk.manga.impl.karasu.OperationsPostDto
 import suwayomi.tachidesk.manga.impl.karasu.PolicyDto
 import suwayomi.tachidesk.manga.model.table.ChapterTable
-import suwayomi.tachidesk.server.JavalinSetup.Attribute
-import suwayomi.tachidesk.server.JavalinSetup.getAttribute
-import suwayomi.tachidesk.server.user.requireUser
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.zip.GZIPInputStream
-
-@Serializable
-private data class ErrorDto(
-    val error: String,
-)
 
 @Serializable
 private data class MergedPutDto(
@@ -60,31 +50,9 @@ private data class MergedPutByRefDto(
  * Everything requires an authenticated user, like the rest of /api/v1.
  */
 object KarasuController {
-    private val json =
-        Json {
-            ignoreUnknownKeys = true
-            encodeDefaults = true
-        }
-
-    private inline fun <reified T> Context.respond(
-        value: T,
-        status: HttpStatus = HttpStatus.OK,
-    ) {
-        status(status)
-        contentType("application/json")
-        result(json.encodeToString(value))
-    }
-
-    private fun Context.fail(
-        status: HttpStatus,
-        message: String,
-    ) = respond(ErrorDto(message), status)
-
-    private fun Context.user(): Int = getAttribute(Attribute.TachideskUser).requireUser()
-
     private inline fun <reified T> Context.readBody(): T? =
         try {
-            json.decodeFromString<T>(requestText() ?: return null)
+            karasuJson.decodeFromString<T>(requestText() ?: return null)
         } catch (_: Exception) {
             fail(HttpStatus.BAD_REQUEST, "Invalid JSON body")
             null
