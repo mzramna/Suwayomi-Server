@@ -14,6 +14,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import suwayomi.tachidesk.server.JavalinSetup.Attribute
 import suwayomi.tachidesk.server.JavalinSetup.getAttribute
+import suwayomi.tachidesk.server.user.ForbiddenException
+import suwayomi.tachidesk.server.user.UserType
 import suwayomi.tachidesk.server.user.requireUser
 
 /** Compartilhado por [KarasuController] e [KarasuShelfController]. */
@@ -42,4 +44,13 @@ internal fun Context.fail(
     message: String,
 ) = respond(ErrorDto(message), status)
 
-internal fun Context.user(): Int = getAttribute(Attribute.TachideskUser).requireUser()
+/**
+ * A integração é de um usuário só, o admin (as rotas e o log de operações não têm `userId`):
+ * visitante recebe 401, outro usuário autenticado 403.
+ */
+internal fun Context.user(): Int {
+    val user = getAttribute(Attribute.TachideskUser)
+    val id = user.requireUser()
+    if (user !is UserType.Admin) throw ForbiddenException()
+    return id
+}

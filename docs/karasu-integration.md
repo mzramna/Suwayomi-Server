@@ -55,6 +55,10 @@ também é removido.
 
 Base: `{server}/api/v1/karasu` (respeita o prefixo de subpath do servidor). Autenticação: a mesma do Suwayomi
 (Basic Auth / sessão — o Karasu usa header `Authorization: Basic ...` quando configurado; a WebUI usa o cookie/token que já usa).
+**A integração é de um usuário só, o admin:** as rotas Karasu (inclusive a shelf) e o log de operações são globais
+(sem `userId`), então exigem o papel de administrador; outro usuário autenticado recebe 403 (corpo em texto puro
+`Forbidden`, do tratador global do servidor, e não o JSON de erro). Com `BASIC_AUTH`,
+`SIMPLE_LOGIN` ou `NONE` o usuário único já é admin.
 Todos os corpos JSON usam camelCase. `sourceId` é SEMPRE string (Long de 64 bits não cabe em JS).
 Erros: JSON `{"error":"mensagem"}` com status HTTP adequado.
 

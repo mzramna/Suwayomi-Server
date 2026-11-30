@@ -47,7 +47,7 @@ private data class MergedPutByRefDto(
 
 /**
  * REST endpoints used by the Karasu app and by the WebUI fork. See docs/karasu-integration.md.
- * Everything requires an authenticated user, like the rest of /api/v1.
+ * Everything requires the admin user: the integration is single-user.
  */
 object KarasuController {
     private inline fun <reified T> Context.readBody(): T? =

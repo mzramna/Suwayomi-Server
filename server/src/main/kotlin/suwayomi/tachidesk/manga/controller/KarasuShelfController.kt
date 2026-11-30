@@ -21,7 +21,7 @@ import suwayomi.tachidesk.manga.impl.karasu.ShelfListDto
 
 /**
  * Rotas REST da shelf do Yatagarasu (KOReader), em /api/v1/karasu/shelf. Ver docs/karasu-integration.md.
- * Mesma regra de acesso das demais rotas Karasu: um usuário autenticado e mais nada.
+ * Mesma regra de acesso das demais rotas Karasu: só o usuário admin.
  */
 object KarasuShelfController {
     private fun Context.chapterIdParam(): Long? =
