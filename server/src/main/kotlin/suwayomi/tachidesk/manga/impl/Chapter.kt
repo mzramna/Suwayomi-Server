@@ -40,7 +40,9 @@ import suwayomi.tachidesk.global.impl.sync.SyncYomiSyncService
 import suwayomi.tachidesk.global.impl.sync.chapterTombstoneKey
 import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.manga.impl.download.DownloadManager
+import suwayomi.tachidesk.manga.impl.karasu.KarasuRecorder
 import suwayomi.tachidesk.manga.impl.track.Track
+import suwayomi.tachidesk.manga.impl.util.source.GetSource.getSourceOrNull
 import suwayomi.tachidesk.manga.impl.util.updateChapterDownloadDir
 import suwayomi.tachidesk.manga.model.dataclass.ChapterDataClass
 import suwayomi.tachidesk.manga.model.dataclass.MangaChapterDataClass
@@ -123,6 +125,8 @@ object Chapter {
         mangaEntry: ResultRow,
         chapters: List<SChapter>,
         source: Source,
+        /** chapter url -> merged source it came from: that source builds the "open in browser" link */
+        extraSources: Map<String, Long> = emptyMap(),
     ): List<SChapter> {
         val currentLatestChapterNumber = Manga.getLatestChapter(mangaEntry[MangaTable.id].value)?.chapterNumber ?: 0f
         val numberOfCurrentChapters = getCountOfMangaChapters(mangaEntry[MangaTable.id].value)
@@ -195,7 +199,8 @@ object Chapter {
                     now.epochSecond,
                     mangaEntry[MangaTable.id].value,
                     runCatching {
-                        (source as? HttpSource)?.getChapterUrl(fetchedChapter)
+                        val linkSource = extraSources[fetchedChapter.url]?.let { getSourceOrNull(it) } ?: source
+                        (linkSource as? HttpSource)?.getChapterUrl(fetchedChapter)
                     }.getOrNull(),
                 )
 
@@ -560,6 +565,22 @@ object Chapter {
 
                 val chapterIdValue = chapter[ChapterTable.id].value
 
+                val prevChapters =
+                    if (markPrevRead != null && KarasuRecorder.enabled()) {
+                        ChapterTable
+                            .select(ChapterTable.id)
+                            .where { (ChapterTable.manga eq mangaId) and (ChapterTable.sourceOrder less chapterIndex) }
+                            .map { it[ChapterTable.id].value }
+                    } else {
+                        emptyList()
+                    }
+                val progressBefore =
+                    if (isRead != null || lastPageRead != null || markPrevRead != null) {
+                        KarasuRecorder.progressBefore(userId, prevChapters + chapterIdValue)
+                    } else {
+                        null
+                    }
+
                 if (listOf(isRead, isBookmarked, lastPageRead).any { it != null }) {
                     ChapterUserTable.upsert(ChapterUserTable.user, ChapterUserTable.chapter) {
                         it[ChapterUserTable.chapter] = chapterIdValue
@@ -590,6 +611,7 @@ object Chapter {
                         this[ChapterUserTable.isRead] = markPrevRead
                     }
                 }
+                KarasuRecorder.progressChanged(userId, progressBefore)
                 chapterIdValue
             }
 
@@ -691,6 +713,7 @@ object Chapter {
                     .where { condition }
                     .map { it[ChapterTable.id].value }
 
+            val progressBefore = if (isRead != null || lastPageRead != null) KarasuRecorder.progressBefore(userId, chapters) else null
             ChapterUserTable.batchUpsert(chapters, ChapterUserTable.chapter, ChapterUserTable.user) { chapter ->
                 this[ChapterUserTable.user] = userId
                 this[ChapterUserTable.chapter] = chapter
@@ -705,6 +728,7 @@ object Chapter {
                     this[ChapterUserTable.lastReadAt] = now
                 }
             }
+            KarasuRecorder.progressChanged(userId, progressBefore)
         }
 
         if (isRead == true) {

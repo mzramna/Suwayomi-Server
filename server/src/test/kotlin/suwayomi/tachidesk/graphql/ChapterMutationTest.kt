@@ -109,8 +109,8 @@ class ChapterMutationTest : GraphQLTest() {
         // A chapter's pageCount defaults to -1 ("unknown") until its pages are fetched. The old
         // code clamped lastPageRead with `it.coerceIn(0, pageCount ?: 0)`, which throws
         // IllegalArgumentException when pageCount is -1 (minimum 0 > maximum -1). The fix uses
-        // coerceAtMost(...).coerceAtLeast(0), which never throws and clamps to 0 when the page
-        // count is unknown.
+        // coerceAtMost(...).coerceAtLeast(0), which never throws; with an unknown page count the
+        // sent value is kept (it used to be forced to 0, losing the app's partial page).
         val mangaId = createLibraryManga("Manga")
         createChapters(mangaId, 1, read = false) // pageCount stays at its -1 default
         val chapterId = firstChapterId(mangaId)
@@ -131,7 +131,7 @@ class ChapterMutationTest : GraphQLTest() {
 
         response.assertNoErrors()
         assertEquals(chapterId, response.dataPath("updateChapter", "chapter", "id"))
-        assertEquals(0, lastPageReadOf(chapterId), "lastPageRead should clamp to 0 when the page count is unknown")
+        assertEquals(5, lastPageReadOf(chapterId), "lastPageRead should be kept when the page count is unknown")
     }
 
     @Test
