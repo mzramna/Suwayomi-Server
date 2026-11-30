@@ -108,8 +108,10 @@ class ChapterMutation {
                         this[ChapterUserTable.isBookmarked] = it
                     }
                     patch.lastPageRead?.also {
+                        // Only clamp to a known page count; unknown (<= 0) keeps the sent value.
+                        val pageCount = chapterIdToPageCount[chapterId] ?: 0
                         this[ChapterUserTable.lastPageRead] =
-                            it.coerceAtMost(chapterIdToPageCount[chapterId] ?: 0).coerceAtLeast(0)
+                            (if (pageCount > 0) it.coerceAtMost(pageCount) else it).coerceAtLeast(0)
                         this[ChapterUserTable.lastReadAt] = now
                     }
                 }
