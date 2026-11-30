@@ -313,6 +313,25 @@ class MergedSourcesFlowTest : ApplicationTest() {
         assertEquals(mapOf(1f to 1, 2f to 2, 3f to 3, 4f to 4), sourceOrders(mangaId))
     }
 
+    @Test
+    fun `the browser link of an extra chapter is built by the merged source`() {
+        register(FakeSource(PRIMARY, "http://main.test", "main", listOf(1)))
+        register(FakeSource(EXTRA, "http://extra.test", "extra", listOf(2)))
+        val mangaId = newManga("links", PRIMARY)
+        MergedSources.replace(mangaId, listOf(MergedSourceDto(EXTRA.toString(), "/e")))
+
+        runBlocking { Manga.updateMangaAndChapters(mangaId, updateManga = false, updateChapters = true) }
+
+        val realUrls =
+            transaction {
+                ChapterTable
+                    .selectAll()
+                    .where { ChapterTable.manga eq mangaId }
+                    .associate { it[ChapterTable.chapter_number] to it[ChapterTable.realUrl] }
+            }
+        assertEquals(mapOf(1f to "http://main.test/main/c1", 2f to "http://extra.test/extra/c2"), realUrls)
+    }
+
     private companion object {
         const val PRIMARY = 91_001L
         const val EXTRA = 91_002L

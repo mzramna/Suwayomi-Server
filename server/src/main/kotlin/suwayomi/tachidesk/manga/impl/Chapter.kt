@@ -42,6 +42,7 @@ import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.manga.impl.download.DownloadManager
 import suwayomi.tachidesk.manga.impl.karasu.KarasuRecorder
 import suwayomi.tachidesk.manga.impl.track.Track
+import suwayomi.tachidesk.manga.impl.util.source.GetSource.getSourceOrNull
 import suwayomi.tachidesk.manga.impl.util.updateChapterDownloadDir
 import suwayomi.tachidesk.manga.model.dataclass.ChapterDataClass
 import suwayomi.tachidesk.manga.model.dataclass.MangaChapterDataClass
@@ -124,6 +125,8 @@ object Chapter {
         mangaEntry: ResultRow,
         chapters: List<SChapter>,
         source: Source,
+        /** chapter url -> merged source it came from: that source builds the "open in browser" link */
+        extraSources: Map<String, Long> = emptyMap(),
     ): List<SChapter> {
         val currentLatestChapterNumber = Manga.getLatestChapter(mangaEntry[MangaTable.id].value)?.chapterNumber ?: 0f
         val numberOfCurrentChapters = getCountOfMangaChapters(mangaEntry[MangaTable.id].value)
@@ -196,7 +199,8 @@ object Chapter {
                     now.epochSecond,
                     mangaEntry[MangaTable.id].value,
                     runCatching {
-                        (source as? HttpSource)?.getChapterUrl(fetchedChapter)
+                        val linkSource = extraSources[fetchedChapter.url]?.let { getSourceOrNull(it) } ?: source
+                        (linkSource as? HttpSource)?.getChapterUrl(fetchedChapter)
                     }.getOrNull(),
                 )
 

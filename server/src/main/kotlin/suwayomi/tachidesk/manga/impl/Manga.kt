@@ -189,7 +189,7 @@ object Manga {
             if (updateChapters) {
                 val aggregated =
                     MergedSources.aggregate(mangaId, mangaEntry[MangaTable.title], mangaUpdate.chapters)
-                Chapter.updateChapterListDatabase(mangaEntry, aggregated.chapters, source)
+                Chapter.updateChapterListDatabase(mangaEntry, aggregated.chapters, source, aggregated.extraUrlToSource)
                 MergedSources.recordExtraRoutes(mangaId, aggregated.extraUrlToSource)
             }
         }
