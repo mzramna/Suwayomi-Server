@@ -66,6 +66,7 @@ class MergedSourcesFlowTest : ApplicationTest() {
         private val tag: String,
         private val chapterNumbers: List<Int>,
         @Volatile var failPages: Boolean = false,
+        @Volatile var failChapters: Boolean = false,
     ) : HttpSource() {
         override val name = "Fake $tag"
         override val lang = "en"
@@ -76,8 +77,9 @@ class MergedSourcesFlowTest : ApplicationTest() {
             chapters: List<SChapter>,
             fetchDetails: Boolean,
             fetchChapters: Boolean,
-        ): SMangaUpdate =
-            SMangaUpdate(
+        ): SMangaUpdate {
+            if (fetchChapters && failChapters) throw IOException("source $tag is down")
+            return SMangaUpdate(
                 manga,
                 if (fetchChapters) {
                     chapterNumbers.map { n ->
@@ -91,6 +93,7 @@ class MergedSourcesFlowTest : ApplicationTest() {
                     chapters
                 },
             )
+        }
 
         override suspend fun getPageList(chapter: SChapter): List<Page> {
             if (failPages) throw IOException("source $tag is down")
@@ -269,6 +272,24 @@ class MergedSourcesFlowTest : ApplicationTest() {
         assertNull(
             runBlocking { MergedSources.fallbackPageList(mangaId, "nonhttp", PRIMARY, 1f) },
         )
+    }
+
+    @Test
+    fun `a merged source that fails to list chapters keeps the extras it already had`() {
+        register(FakeSource(PRIMARY, baseUrl, "main", listOf(1, 2)))
+        val extra = FakeSource(EXTRA, baseUrl, "extra", listOf(3))
+        register(extra)
+        val mangaId = newManga("flaky", PRIMARY)
+        MergedSources.replace(mangaId, listOf(MergedSourceDto(EXTRA.toString(), "/e")))
+        runBlocking { Manga.updateMangaAndChapters(mangaId, updateManga = false, updateChapters = true) }
+        val extraChapter = chapterId(mangaId, 3f)
+
+        extra.failChapters = true
+        runBlocking { Manga.updateMangaAndChapters(mangaId, updateManga = false, updateChapters = true) }
+
+        assertEquals(listOf(1f, 2f, 3f), chapters(mangaId).map { it.second })
+        assertEquals(extraChapter, chapterId(mangaId, 3f))
+        assertEquals(EXTRA, MergedSources.routeFor(extraChapter)?.sourceId)
     }
 
     private companion object {

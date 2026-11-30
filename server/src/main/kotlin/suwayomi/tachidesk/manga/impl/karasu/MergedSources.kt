@@ -274,6 +274,33 @@ object MergedSources {
     }
 
     /**
+     * Extras of [sourceId] already in the database. Used when the source fails to answer, so that the chapter
+     * list update does not delete them (with their progress, pages and downloads).
+     */
+    private fun storedExtras(
+        mangaId: Int,
+        sourceId: Long,
+    ): List<SChapter> =
+        transaction {
+            (ChapterTable innerJoin MergedChapterRouteTable)
+                .selectAll()
+                .where {
+                    (ChapterTable.manga eq mangaId) and
+                        (MergedChapterRouteTable.isExtra eq true) and
+                        (MergedChapterRouteTable.sourceId eq sourceId)
+                }.orderBy(ChapterTable.sourceOrder to SortOrder.DESC)
+                .map { row ->
+                    SChapter.create().apply {
+                        url = row[ChapterTable.url]
+                        name = row[ChapterTable.name]
+                        date_upload = row[ChapterTable.date_upload]
+                        chapter_number = row[ChapterTable.chapter_number]
+                        scanlator = row[ChapterTable.scanlator]
+                    }
+                }
+        }
+
+    /**
      * Adds chapters of the linked sources that have updates enabled and whose chapter number the
      * main source (or a source with higher priority) does not have.
      */
@@ -295,7 +322,7 @@ object MergedSources {
         val extras = ArrayList<SChapter>()
         val extraSources = LinkedHashMap<String, Long>()
         for (link in active) {
-            val chapters = fetchChapters(link, mangaTitle) ?: continue
+            val chapters = fetchChapters(link, mangaTitle) ?: storedExtras(mangaId, link.sourceId)
             for (chapter in chapters) {
                 val number = chapterNumberOf(mangaTitle, chapter)
                 if (number < 0f || number in seenNumbers || chapter.url in seenUrls) continue
