@@ -332,7 +332,17 @@ object MergedSources {
                 extraSources[chapter.url] = link.sourceId
             }
         }
-        return Aggregated(primaryChapters + extras, extraSources)
+        // sources list the newest chapter first: each extra goes before the first chapter with a lower number,
+        // so sourceOrder follows the chapter number ("mark previous as read" relies on it)
+        val merged = primaryChapters.toMutableList()
+        val numbers = merged.mapTo(ArrayList()) { chapterNumberOf(mangaTitle, it) }
+        for (extra in extras) {
+            val number = chapterNumberOf(mangaTitle, extra)
+            val at = numbers.indexOfFirst { it in 0f..<number }.takeIf { it >= 0 } ?: merged.size
+            merged.add(at, extra)
+            numbers.add(at, number)
+        }
+        return Aggregated(merged, extraSources)
     }
 
     /** Stores the routes of the extra chapters after the chapter list was written to the database. */

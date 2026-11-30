@@ -153,6 +153,14 @@ class MergedSourcesFlowTest : ApplicationTest() {
                 .sortedBy { it.second }
         }
 
+    private fun sourceOrders(mangaId: Int) =
+        transaction {
+            ChapterTable
+                .selectAll()
+                .where { ChapterTable.manga eq mangaId }
+                .associate { it[ChapterTable.chapter_number] to it[ChapterTable.sourceOrder] }
+        }
+
     private fun chapterId(
         mangaId: Int,
         number: Float,
@@ -290,6 +298,19 @@ class MergedSourcesFlowTest : ApplicationTest() {
         assertEquals(listOf(1f, 2f, 3f), chapters(mangaId).map { it.second })
         assertEquals(extraChapter, chapterId(mangaId, 3f))
         assertEquals(EXTRA, MergedSources.routeFor(extraChapter)?.sourceId)
+    }
+
+    @Test
+    fun `extra chapters are placed by chapter number among the main chapters`() {
+        // sources list the newest chapter first
+        register(FakeSource(PRIMARY, baseUrl, "main", listOf(4, 2, 1)))
+        register(FakeSource(EXTRA, baseUrl, "extra", listOf(3)))
+        val mangaId = newManga("order", PRIMARY)
+        MergedSources.replace(mangaId, listOf(MergedSourceDto(EXTRA.toString(), "/e")))
+
+        runBlocking { Manga.updateMangaAndChapters(mangaId, updateManga = false, updateChapters = true) }
+
+        assertEquals(mapOf(1f to 1, 2f to 2, 3f to 3, 4f to 4), sourceOrders(mangaId))
     }
 
     private companion object {
