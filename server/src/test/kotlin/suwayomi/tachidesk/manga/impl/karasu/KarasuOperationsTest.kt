@@ -27,6 +27,9 @@ import suwayomi.tachidesk.manga.model.table.KarasuSeenOperationTable
 import suwayomi.tachidesk.manga.model.table.KarasuSettingTable
 import suwayomi.tachidesk.test.ApplicationTest
 import suwayomi.tachidesk.test.clearTables
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -308,5 +311,71 @@ class KarasuOperationsTest : ApplicationTest() {
         assertEquals(ancientSeq + 1, KarasuOperations.list().minSeq, "the pruned mark moved to the ancient operation")
         // pretend it is 100 days later: everything goes
         assertEquals(2, KarasuOperations.pruneOld(System.currentTimeMillis() + 100 * day))
+    }
+
+    @Test
+    fun `a change logged inside a transaction is written after the commit, so no device skips it`() {
+        val inside = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var failure: Throwable? = null
+        val slow =
+            thread {
+                failure =
+                    runCatching {
+                        transaction {
+                            record("category:1")
+                            inside.countDown()
+                            check(release.await(30, TimeUnit.SECONDS))
+                        }
+                    }.exceptionOrNull()
+            }
+        check(inside.await(30, TimeUnit.SECONDS))
+        transaction { record("category:2") }
+        val first = KarasuOperations.list(0, deviceId = "tablet")
+        release.countDown()
+        slow.join()
+        failure?.let { throw it }
+
+        // the ack of what was already delivered must not prune what never was
+        val second = KarasuOperations.list(first.lastSeq, deviceId = "tablet", ack = first.lastSeq)
+
+        assertEquals(listOf("category:2"), first.operations.map { it.key })
+        assertEquals(listOf("category:1"), second.operations.map { it.key })
+    }
+
+    @Test
+    fun `a change of a nested transaction is logged only when the outermost one commits`() {
+        transaction {
+            transaction { record("category:1") }
+            assertTrue(KarasuOperations.list(0).operations.isEmpty())
+        }
+        assertEquals(listOf("category:1"), KarasuOperations.list(0).operations.map { it.key })
+    }
+
+    @Test
+    fun `changes of one transaction are logged in the order they were made`() {
+        transaction {
+            // same ts: the later change wins; in the opposite order the pair would cancel out
+            KarasuOperations.record(KarasuEntity.CATEGORY, "category:1", KarasuAction.REMOVE, ts = 1, skipIfSameAsLast = false)
+            transaction {
+                KarasuOperations.record(KarasuEntity.CATEGORY, "category:1", KarasuAction.SET, ts = 1, skipIfSameAsLast = false)
+            }
+        }
+        assertEquals(listOf("SET"), KarasuOperations.list(0).operations.map { it.action })
+    }
+
+    @Test
+    fun `a change of a rolled back transaction is not logged`() {
+        runCatching {
+            transaction {
+                record("category:1")
+                error("boom")
+            }
+        }
+        assertTrue(KarasuOperations.list(0).operations.isEmpty())
+    }
+
+    private fun record(key: String) {
+        KarasuOperations.record(KarasuEntity.CATEGORY, key, KarasuAction.SET, KarasuOperations.nameValue(key))
     }
 }

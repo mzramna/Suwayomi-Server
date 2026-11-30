@@ -15,8 +15,10 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.jetbrains.exposed.v1.core.Key
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
@@ -26,12 +28,14 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.max
+import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
+import org.jetbrains.exposed.v1.jdbc.transactions.inTopLevelTransaction
 import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.manga.model.table.KarasuDeviceTable
 import suwayomi.tachidesk.manga.model.table.KarasuOperationTable
@@ -217,6 +221,8 @@ object KarasuOperations {
      *   value): a no-op does not enter the log. Callers that already compared against the real state pass false.
      *   The comparison only sees what is still in the log: after the operation was pruned a repeated change is
      *   logged once more (harmless, applying it again changes nothing).
+     * - Inside a transaction the change is only written after the outermost one commits (and not at all if it rolls
+     *   back), so the return value is false there.
      */
     fun record(
         entity: KarasuEntity,
@@ -244,8 +250,52 @@ object KarasuOperations {
             } else {
                 KarasuRequestContext.WEB_DEVICE
             }
-        return try {
-            transaction {
+        val outermost =
+            generateSequence(TransactionManager.currentOrNull()) { it.outerTransaction }.lastOrNull()
+                ?: return write(operations, ts, device, skipIfSameAsLast)
+        // the seq is taken on INSERT but only seen on commit: writing inside the caller's transaction would let a
+        // device confirm a later seq first, and the earlier one would be skipped and pruned
+        // shortcut: a nested block rolled back inside a committed transaction is still logged; the write also takes a
+        // second pooled connection while the first is checked out. Revisit if either shows up (many concurrent writers)
+        val pending =
+            outermost.getUserData(afterCommitKey)
+                ?: AfterCommit().also {
+                    outermost.putUserData(afterCommitKey, it)
+                    outermost.registerInterceptor(it)
+                }
+        pending.writes += { write(operations, ts, device, skipIfSameAsLast) }
+        return 0
+    }
+
+    /** One per transaction, so that its changes are written in the order they were made. */
+    private class AfterCommit : StatementInterceptor {
+        val writes = mutableListOf<() -> Unit>()
+
+        override fun afterCommit(transaction: Transaction) {
+            val pending = writes.toList()
+            writes.clear()
+            pending.forEach { it() }
+        }
+    }
+
+    private val afterCommitKey = Key<AfterCommit>()
+
+    private val writeLock = Any()
+
+    /**
+     * Every write to the log goes through here: one at a time (single server process) and committed before the next
+     * one starts, so the operations become visible in seq order.
+     */
+    private fun <T> serialized(block: () -> T): T = synchronized(writeLock) { inTopLevelTransaction { block() } }
+
+    private fun write(
+        operations: List<PendingOperation>,
+        ts: Long,
+        device: String,
+        skipIfSameAsLast: Boolean,
+    ): Int =
+        try {
+            serialized {
                 val lastByKey = if (skipIfSameAsLast) lastOperations(operations) else emptyMap()
                 val seen = HashMap<Pair<String, String>, PendingOperation>()
                 val toWrite =
@@ -275,7 +325,6 @@ object KarasuOperations {
             logger.warn(e) { "Could not record ${operations.size} karasu operation(s)" }
             0
         }
-    }
 
     private fun lastOperations(operations: List<PendingOperation>): Map<Pair<String, String>, PendingOperation> {
         val wanted = operations.map { it.entity.name to it.key }.toSet()
@@ -320,43 +369,41 @@ object KarasuOperations {
         if (operations.isEmpty() && device == null) return OperationsAppendResultDto(0, 0)
 
         val unique = operations.distinctBy { it.id }
-        return retryOnConflict {
-            transaction {
-                val now = System.currentTimeMillis()
-                if (device != null) {
-                    val watermark = readWatermark()
-                    touchDevice(device, afterSeq = null, ack = null, now = now, watermark = watermark, head = headSeq(watermark))
-                }
-                val known =
-                    unique
-                        .map { it.id }
-                        .chunked(CHUNK)
-                        .flatMap { ids ->
-                            KarasuOperationTable
-                                .select(KarasuOperationTable.opId)
-                                .where { KarasuOperationTable.opId inList ids }
-                                .map { it[KarasuOperationTable.opId] } +
-                                KarasuSeenOperationTable
-                                    .select(KarasuSeenOperationTable.opId)
-                                    .where { KarasuSeenOperationTable.opId inList ids }
-                                    .map { it[KarasuSeenOperationTable.opId] }
-                        }.toSet()
-                val fresh =
-                    unique.filter { it.id !in known }.map { op ->
-                        Incoming(
-                            id = op.id,
-                            deviceId = op.deviceId,
-                            ts = op.ts,
-                            entity = op.entity,
-                            key = op.key,
-                            keyHash = hash(op.key),
-                            action = op.action,
-                            value = op.value?.takeIf { it !is JsonNull }?.let(::encode),
-                        )
-                    }
-                val accepted = store(fresh, now).accepted
-                OperationsAppendResultDto(accepted, operations.size - accepted)
+        return serialized {
+            val now = System.currentTimeMillis()
+            if (device != null) {
+                val watermark = readWatermark()
+                touchDevice(device, afterSeq = null, ack = null, now = now, watermark = watermark, head = headSeq(watermark))
             }
+            val known =
+                unique
+                    .map { it.id }
+                    .chunked(CHUNK)
+                    .flatMap { ids ->
+                        KarasuOperationTable
+                            .select(KarasuOperationTable.opId)
+                            .where { KarasuOperationTable.opId inList ids }
+                            .map { it[KarasuOperationTable.opId] } +
+                            KarasuSeenOperationTable
+                                .select(KarasuSeenOperationTable.opId)
+                                .where { KarasuSeenOperationTable.opId inList ids }
+                                .map { it[KarasuSeenOperationTable.opId] }
+                    }.toSet()
+            val fresh =
+                unique.filter { it.id !in known }.map { op ->
+                    Incoming(
+                        id = op.id,
+                        deviceId = op.deviceId,
+                        ts = op.ts,
+                        entity = op.entity,
+                        key = op.key,
+                        keyHash = hash(op.key),
+                        action = op.action,
+                        value = op.value?.takeIf { it !is JsonNull }?.let(::encode),
+                    )
+                }
+            val accepted = store(fresh, now).accepted
+            OperationsAppendResultDto(accepted, operations.size - accepted)
         }
     }
 
@@ -522,7 +569,7 @@ object KarasuOperations {
      * (then by `seq`) stays. Cheap when there is nothing to do; run on startup. Returns how many rows went away.
      */
     fun compactExisting(now: Long = System.currentTimeMillis()): Int =
-        transaction {
+        serialized {
             val groups =
                 KarasuOperationTable
                     .select(KarasuOperationTable.entity, KarasuOperationTable.keyHash)
@@ -634,15 +681,6 @@ object KarasuOperations {
         return newAck < resetSeq
     }
 
-    private fun <T> retryOnConflict(block: () -> T): T =
-        try {
-            block()
-        } catch (e: org.jetbrains.exposed.v1.exceptions.ExposedSQLException) {
-            // a concurrent request created the same device (or inserted one of the ids) between our check and our
-            // insert: look again, now it is there
-            block()
-        }
-
     // -- reading ------------------------------------------------------------------------------------------
 
     /**
@@ -663,43 +701,41 @@ object KarasuOperations {
         require(entityFilter == null || KarasuEntity.entries.any { it.name == entityFilter }) { "Unknown entity '$entityFilter'" }
         val max = limit.coerceIn(1, MAX_LIST_LIMIT)
         val device = trackedDevice(deviceId)
-        return retryOnConflict {
-            transaction {
-                val now = System.currentTimeMillis()
-                val watermarkBefore = readWatermark()
-                val deviceMustReset =
-                    device != null &&
-                        touchDevice(device, afterSeq, ack, now, watermarkBefore, headSeq(watermarkBefore))
-                if (device != null && ack != null) pruneInTransaction(now)
-                val watermark = readWatermark()
-                val rows =
-                    KarasuOperationTable
-                        .selectAll()
-                        .where {
-                            val after = KarasuOperationTable.id greater afterSeq
-                            if (entityFilter != null) after and (KarasuOperationTable.entity eq entityFilter) else after
-                        }.orderBy(KarasuOperationTable.id to SortOrder.ASC)
-                        .limit(max)
-                        .map {
-                            OperationEntryDto(
-                                seq = it[KarasuOperationTable.id].value,
-                                id = it[KarasuOperationTable.opId],
-                                deviceId = it[KarasuOperationTable.deviceId],
-                                ts = it[KarasuOperationTable.ts],
-                                entity = it[KarasuOperationTable.entity],
-                                key = it[KarasuOperationTable.key],
-                                action = it[KarasuOperationTable.action],
-                                value = it[KarasuOperationTable.value]?.let(::decode),
-                            )
-                        }
-                OperationsListDto(
-                    operations = rows,
-                    lastSeq = rows.lastOrNull()?.seq ?: maxOf(afterSeq, watermark),
-                    serverTime = System.currentTimeMillis(),
-                    minSeq = watermark + 1,
-                    resetRequired = deviceMustReset || afterSeq < watermarkBefore,
-                )
-            }
+        return serialized {
+            val now = System.currentTimeMillis()
+            val watermarkBefore = readWatermark()
+            val deviceMustReset =
+                device != null &&
+                    touchDevice(device, afterSeq, ack, now, watermarkBefore, headSeq(watermarkBefore))
+            if (device != null && ack != null) pruneInTransaction(now)
+            val watermark = readWatermark()
+            val rows =
+                KarasuOperationTable
+                    .selectAll()
+                    .where {
+                        val after = KarasuOperationTable.id greater afterSeq
+                        if (entityFilter != null) after and (KarasuOperationTable.entity eq entityFilter) else after
+                    }.orderBy(KarasuOperationTable.id to SortOrder.ASC)
+                    .limit(max)
+                    .map {
+                        OperationEntryDto(
+                            seq = it[KarasuOperationTable.id].value,
+                            id = it[KarasuOperationTable.opId],
+                            deviceId = it[KarasuOperationTable.deviceId],
+                            ts = it[KarasuOperationTable.ts],
+                            entity = it[KarasuOperationTable.entity],
+                            key = it[KarasuOperationTable.key],
+                            action = it[KarasuOperationTable.action],
+                            value = it[KarasuOperationTable.value]?.let(::decode),
+                        )
+                    }
+            OperationsListDto(
+                operations = rows,
+                lastSeq = rows.lastOrNull()?.seq ?: maxOf(afterSeq, watermark),
+                serverTime = System.currentTimeMillis(),
+                minSeq = watermark + 1,
+                resetRequired = deviceMustReset || afterSeq < watermarkBefore,
+            )
         }
     }
 
@@ -710,7 +746,7 @@ object KarasuOperations {
      * rows went away.
      */
     fun pruneOld(now: Long = System.currentTimeMillis()): Int =
-        transaction {
+        serialized {
             deleteOperations(now) {
                 KarasuOperationTable.receivedAt less
                     now - RETENTION_DAYS * DAY_MILLIS
@@ -722,7 +758,7 @@ object KarasuOperations {
      * what passed the [RETENTION_DAYS] ceiling, forgets devices silent for longer than the ceiling and remembered ids
      * older than the device TTL. Returns how many operations went away.
      */
-    fun pruneAcked(now: Long = System.currentTimeMillis()): Int = transaction { pruneInTransaction(now) }
+    fun pruneAcked(now: Long = System.currentTimeMillis()): Int = serialized { pruneInTransaction(now) }
 
     private fun pruneInTransaction(now: Long): Int {
         val ttl = deviceTtlMillis()
